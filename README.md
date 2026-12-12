@@ -20,6 +20,7 @@ including your phone.
 
 - [Features](#features)
 - [Quick start](#quick-start)
+- [Standalone binary](#standalone-binary)
 - [Using your own notes](#using-your-own-notes)
 - [Syncing with GitHub](#syncing-with-github)
 - [Serving over HTTPS](#serving-over-https)
@@ -106,6 +107,28 @@ GitHub up to date from then on.
   `docker run`. Your notes live in the volume, so they survive.
 - Use `--env-file` rather than `-e MDV_GIT_REMOTE=…` so your token doesn't end up
   in your shell history.
+
+## Standalone binary
+
+If you'd rather run mdv without Docker, compile it into a single binary with the
+web UI embedded (requires Go 1.24+ and Node 22+):
+
+```sh
+cd web && npm ci && npm run build && cd ..
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o mdv ./cmd/mdv
+```
+
+Point it at any folder of markdown files with `MDV_VAULT` (created automatically
+if it doesn't exist):
+
+```sh
+MDV_VAULT=/path/to/your/vault MDV_ADDR=127.0.0.1:8080 ./mdv
+```
+
+Then open <http://localhost:8080>. All options in [Configuration](#configuration)
+work as environment variables (`.env` files aren't loaded automatically outside
+Docker Compose). The binary has no runtime dependencies, except `git` on `PATH`
+if you use the Git panel or sync features.
 
 ## Using your own notes
 
