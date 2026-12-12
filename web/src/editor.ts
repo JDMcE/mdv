@@ -31,6 +31,7 @@ import { basename, dirname, isImage, isNote, stripMd, vaultFiles } from "./links
 import { LinkHost, linkHandlers, livePreview } from "./livepreview";
 import { settings } from "./settings";
 import { nextCell, prevCell, tableEnter } from "./tables";
+import { saveFacet } from "./tablewidget";
 import { toast } from "./ui";
 
 // Colours come from CSS variables so themes are pure CSS.
@@ -237,6 +238,7 @@ export function editorExtensions(hooks: EditorHooks, host: LinkHost, mode: EditM
     syntaxHighlighting(mdHighlight),
     syntaxHighlighting(classHighlighter),
     modeSlot.of(modeExtension(mode, host)),
+    saveFacet.of(hooks.onSave),
     linkHandlers(host),
     fileHandlers(host),
     autocompletion({ override: [wikiCompletions(host)], icons: false }),

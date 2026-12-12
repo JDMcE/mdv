@@ -303,6 +303,22 @@ export async function fillEmbed(body: HTMLElement, path: string, sub: string, de
   await render(body, part, path, depth, [...chain, path]);
 }
 
+const PURIFY_OPTS = {
+  ADD_ATTR: ["target", "data-target", "data-href", "data-path", "data-line", "data-sub", "checked"],
+  ADD_TAGS: ["mark"],
+};
+
+/** Render inline markdown (e.g. a table cell) into `root`. */
+export function renderInline(root: HTMLElement, src: string, path: string) {
+  currentPath = path;
+  if (!src) {
+    root.innerHTML = "";
+    return;
+  }
+  const html = md.renderInline(src.replace(/\\\|/g, "|"), {});
+  root.innerHTML = DOMPurify.sanitize(html, PURIFY_OPTS);
+}
+
 /**
  * Render `src` (the note at `path`) into `root`. `depth` > 0 inside embeds.
  * The returned promise settles once diagrams, code highlighting and embeds are in.
@@ -314,10 +330,7 @@ export function render(root: HTMLElement, src: string, path: string, depth = 0, 
   // Keep source line numbers right for task toggling despite stripped frontmatter.
   let html = md.render(body, env);
   if (lines) html = html.replace(/data-line="(\d+)"/g, (_, n) => `data-line="${Number(n) + lines}"`);
-  const clean = DOMPurify.sanitize(html, {
-    ADD_ATTR: ["target", "data-target", "data-href", "data-path", "data-line", "data-sub", "checked"],
-    ADD_TAGS: ["mark"],
-  });
+  const clean = DOMPurify.sanitize(html, PURIFY_OPTS);
   root.innerHTML = clean;
   const fmMode = settings.get().frontmatter;
   if (meta.trim() && fmMode === "properties") {

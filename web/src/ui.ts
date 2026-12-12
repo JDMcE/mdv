@@ -79,6 +79,7 @@ export interface MenuItem {
   run: () => void;
   hint?: string; // shortcut shown on the right
   danger?: boolean;
+  sep?: boolean; // draw a divider above this item
 }
 
 export function contextMenu(x: number, y: number, items: MenuItem[]) {
@@ -86,6 +87,11 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
   const m = document.createElement("div");
   m.className = "menu";
   for (const it of items) {
+    if (it.sep && m.childElementCount > 0) {
+      const hr = document.createElement("hr");
+      hr.className = "menu-sep";
+      m.append(hr);
+    }
     const b = document.createElement("button");
     b.textContent = it.label;
     if (it.hint) {

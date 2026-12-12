@@ -2,20 +2,23 @@
 // write it back with the pipes lined up.
 
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState, Line } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Line, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 export type Align = "" | "left" | "center" | "right";
 
-export interface Table {
-  /** Document range: start of the first line to end of the last. */
-  from: number;
-  to: number;
+export interface TableData {
   /** Blockquote / indent prefix repeated on every line (e.g. "> "). */
   prefix: string;
   /** Row 0 is the header; the delimiter line isn't a row. */
   rows: string[][];
   aligns: Align[];
+}
+
+export interface Table extends TableData {
+  /** Document range: start of the first line to end of the last. */
+  from: number;
+  to: number;
 }
 
 /** A cell in a table: row 0 is the header, then body rows. */
@@ -24,17 +27,33 @@ export interface CellRef {
   col: number;
 }
 
+export interface TableFocus extends CellRef {
+  pos: number;
+  at?: "start" | "end" | number;
+}
+
+/** Focus a cell in the rendered live-preview table covering `pos`. */
+export const focusTableCell = StateEffect.define<TableFocus>({
+  map: (v, change) => ({ ...v, pos: change.mapPos(v.pos) }),
+});
+
 const PREFIX_RE = /^[ \t]*(?:>[ \t]?)*[ \t]*/;
 const DELIM_CELL = /^:?-+:?$/;
+
+function isEscaped(s: string, i: number): boolean {
+  let bs = 0;
+  for (let k = i - 1; k >= 0 && s[k] === "\\"; k--) bs++;
+  return bs % 2 === 1;
+}
 
 function splitRow(line: string): string[] {
   let s = line.trim();
   if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  if (s.endsWith("|") && !isEscaped(s, s.length - 1)) s = s.slice(0, -1);
   const cells: string[] = [];
   let start = 0;
   for (let i = 0; i <= s.length; i++) {
-    if (i === s.length || (s[i] === "|" && s[i - 1] !== "\\")) {
+    if (i === s.length || (s[i] === "|" && !isEscaped(s, i))) {
       cells.push(s.slice(start, i).trim());
       start = i + 1;
     }
@@ -50,6 +69,67 @@ function parseAlign(cell: string): Align {
 
 function isDelimiter(cells: string[]) {
   return cells.length > 0 && cells.every((c) => DELIM_CELL.test(c));
+}
+
+/** Parse raw markdown table lines into a structured table model. */
+export function parseTable(src: string): TableData | null {
+  const rawLines = src.split(/\r?\n/);
+  if (rawLines.length < 2) return null;
+  const prefix = PREFIX_RE.exec(rawLines[0])![0];
+  const lines = rawLines.map((l) => (l.startsWith(prefix) ? l.slice(prefix.length) : l.replace(PREFIX_RE, "")));
+  const delim = splitRow(lines[1] ?? "");
+  if (!isDelimiter(delim)) return null;
+  const rows = [splitRow(lines[0]), ...lines.slice(2).map(splitRow)];
+  const cols = Math.max(delim.length, ...rows.map((r) => r.length));
+  if (cols === 0) return null;
+  for (const r of rows) while (r.length < cols) r.push("");
+  const aligns = Array.from({ length: cols }, (_, i) => parseAlign(delim[i] ?? ""));
+  return { prefix, rows, aligns };
+}
+
+/** Convert HTML `<br>` tags outside inline code spans to newlines. */
+function brToNewline(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "`") {
+      let ticks = 0;
+      while (i + ticks < s.length && s[i + ticks] === "`") ticks++;
+      const delim = "`".repeat(ticks);
+      const end = s.indexOf(delim, i + ticks);
+      if (end >= 0) {
+        out += s.slice(i, end + ticks);
+        i = end + ticks;
+        continue;
+      }
+    }
+    if (s[i] === "<") {
+      const m = /^<br\s*\/?>/i.exec(s.slice(i));
+      if (m) {
+        out += "\n";
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += s[i++];
+  }
+  return out;
+}
+
+/** Markdown cell text -> plain text for the inline cell editor. */
+export function decodeCell(md: string): string {
+  return brToNewline(md.replace(/\\\|/g, "|"));
+}
+
+/** Plain text from the inline cell editor -> safe markdown cell text. */
+export function encodeCell(text: string): string {
+  const clean = text.trim().replace(/\r?\n/g, "<br>");
+  let out = "";
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] === "|" && !isEscaped(clean, i)) out += "\\|";
+    else out += clean[i];
+  }
+  return out;
 }
 
 /** The table whose lines include `pos`, if any. */
@@ -73,16 +153,8 @@ export function tableAt(state: EditorState, pos: number): Table | null {
   const { from, to } = found as { from: number; to: number };
   const first = doc.lineAt(from);
   const last = doc.lineAt(to);
-  const prefix = PREFIX_RE.exec(first.text)![0];
-  const lines: string[] = [];
-  for (let n = first.number; n <= last.number; n++) lines.push(doc.line(n).text.slice(prefix.length));
-  const delim = splitRow(lines[1] ?? "");
-  if (!isDelimiter(delim)) return null;
-  const rows = [splitRow(lines[0]), ...lines.slice(2).map(splitRow)];
-  const cols = Math.max(delim.length, ...rows.map((r) => r.length));
-  for (const r of rows) while (r.length < cols) r.push("");
-  const aligns = Array.from({ length: cols }, (_, i) => parseAlign(delim[i] ?? ""));
-  return { from: first.from, to: last.to, prefix, rows, aligns };
+  const parsed = parseTable(doc.sliceString(first.from, last.to));
+  return parsed ? { from: first.from, to: last.to, ...parsed } : null;
 }
 
 /** Which cell of `t` the document position `pos` is in. */
@@ -99,7 +171,7 @@ export function cellAt(state: EditorState, t: Table, pos: number): CellRef & { o
   let col = 0;
   let cellStart = text[i] === "|" ? i + 1 : i;
   for (let j = cellStart; j < pos - line.from; j++) {
-    if (text[j] === "|" && text[j - 1] !== "\\") {
+    if (text[j] === "|" && !isEscaped(text, j)) {
       col++;
       cellStart = j + 1;
     }
@@ -156,8 +228,19 @@ export function formatTable(t: Table): { text: string; cellFrom: (row: number, c
   };
 }
 
+export interface WriteTableOptions {
+  scroll?: boolean;
+  effects?: StateEffect<unknown> | readonly StateEffect<unknown>[];
+  annotations?: Annotation<unknown> | readonly Annotation<unknown>[];
+}
+
 /** Replace the table in the document and put the cursor in a cell (or leave it alone). */
-export function writeTable(view: EditorView, t: Table, cursor?: CellRef & { offset?: number }) {
+export function writeTable(
+  view: EditorView,
+  t: Table,
+  cursor?: CellRef & { offset?: number },
+  opts?: WriteTableOptions,
+) {
   const { text, cellFrom } = formatTable(t);
   let selection: EditorSelection | undefined;
   if (cursor) {
@@ -168,7 +251,9 @@ export function writeTable(view: EditorView, t: Table, cursor?: CellRef & { offs
   view.dispatch({
     changes: { from: t.from, to: t.to, insert: text },
     selection,
-    scrollIntoView: !!cursor,
+    effects: opts?.effects,
+    annotations: opts?.annotations,
+    scrollIntoView: opts?.scroll ?? !!cursor,
     userEvent: "input.table",
   });
 }
@@ -206,6 +291,22 @@ export function moveCol(t: Table, col: number, by: number) {
   if (to < 0 || to >= t.aligns.length) return false;
   for (const r of t.rows) [r[col], r[to]] = [r[to], r[col]];
   [t.aligns[col], t.aligns[to]] = [t.aligns[to], t.aligns[col]];
+  return true;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function sortCol(t: Table, col: number, dir: 1 | -1) {
+  if (t.rows.length <= 2) return false;
+  const body = t.rows.slice(1);
+  body.sort((a, b) => {
+    const av = decodeCell(a[col] ?? "");
+    const bv = decodeCell(b[col] ?? "");
+    if (!av && bv) return 1;
+    if (av && !bv) return -1;
+    return dir * collator.compare(av, bv);
+  });
+  t.rows = [t.rows[0], ...body];
   return true;
 }
 
@@ -297,6 +398,12 @@ function startTable(view: EditorView): boolean {
     rows: [header, header.map(() => "")],
     aligns: header.map(() => "" as Align),
   };
-  writeTable(view, t, { row: 1, col: 0 });
+  const live = view.dom.classList.contains("cm-live");
+  writeTable(
+    view,
+    t,
+    { row: 1, col: 0 },
+    live ? { effects: focusTableCell.of({ pos: t.from, row: 1, col: 0, at: "end" }) } : undefined,
+  );
   return true;
 }
