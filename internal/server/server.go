@@ -318,6 +318,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Case:  q.Get("case") == "1",
 		Regex: q.Get("regex") == "1",
 		Word:  q.Get("word") == "1",
+		Code:  q.Get("code") == "1",
 	}))
 }
 

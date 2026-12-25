@@ -233,7 +233,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---------- Search panel ---------- */
 
 .search-box { position: relative; }
-.search-box input { padding-right: 84px; }
+.search-box input { padding-right: 110px; }
 .search-opts {
   position: absolute;
   right: 12px;

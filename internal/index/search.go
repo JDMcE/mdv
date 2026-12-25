@@ -3,6 +3,7 @@ package index
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ type Query struct {
 	Case  bool // case-sensitive
 	Regex bool
 	Word  bool // whole word
+	Code  bool // only inside fenced code blocks
 }
 
 type Match struct {
@@ -43,63 +45,242 @@ const (
 	snippetWidth    = 160
 )
 
-// parse splits the query into path filters and content terms. Terms are
-// space-separated (all must appear in a file); "quoted phrases" stay together;
-// path:foo restricts to paths containing foo.
-func parse(q string) (terms, paths []string) {
-	var cur strings.Builder
-	inQuote := false
-	flush := func() {
-		t := cur.String()
-		cur.Reset()
-		if t == "" {
-			return
+// parsed is a query broken into content terms and filters.
+type parsed struct {
+	terms []string
+	raw   []string // terms as typed, with any quotes
+	paths []string // lowercased
+	langs []string // canonical (see canonLang)
+	code  bool     // only look inside code blocks
+}
+
+// filter handles a path:, lang: or code: token, returning what's left of it
+// to search for. ok is false if it isn't a filter.
+func (p *parsed) filter(t string) (rest string, ok bool) {
+	if v, found := strings.CutPrefix(t, "path:"); found && v != "" {
+		p.paths = append(p.paths, strings.ToLower(v))
+		return "", true
+	}
+	if v, found := strings.CutPrefix(t, "lang:"); found {
+		p.code = true
+		if v != "" {
+			p.langs = append(p.langs, canonLang(strings.ToLower(v)))
 		}
-		if strings.HasPrefix(t, "path:") && len(t) > 5 {
-			paths = append(paths, strings.ToLower(t[5:]))
-		} else {
-			terms = append(terms, t)
+		return "", true
+	}
+	if v, found := strings.CutPrefix(t, "code:"); found {
+		p.code = true
+		return v, true
+	}
+	return "", false
+}
+
+// parse splits a query into terms (all must appear) and filters. Terms are
+// space-separated; "quoted phrases" stay together. Quotes that are only part
+// of a term, as in --format="a b", are searched for literally, so that
+// commands can be pasted in as they are.
+func parse(q string) parsed {
+	var p parsed
+	for _, t := range tokens(q) {
+		if rest, ok := p.filter(t); ok {
+			if rest == "" {
+				continue
+			}
+			t = rest
+		}
+		term := t
+		if t[0] == '"' {
+			if end := closingQuote(t, 1); end == len(t)-1 {
+				term = t[1:end]
+			} else if end < 0 { // still being typed
+				term = t[1:]
+			}
+		}
+		if term != "" {
+			p.terms = append(p.terms, term)
+		}
+		p.raw = append(p.raw, t)
+	}
+	for i := range p.paths {
+		p.paths[i] = strings.ReplaceAll(p.paths[i], `"`, "")
+	}
+	for i := range p.langs {
+		p.langs[i] = canonLang(strings.ReplaceAll(p.langs[i], `"`, ""))
+	}
+	return p
+}
+
+// tokens splits on spaces that aren't inside double quotes.
+func tokens(q string) []string {
+	var out []string
+	start := 0
+	flush := func(end int) {
+		if end > start {
+			out = append(out, q[start:end])
+		}
+		start = end + 1
+	}
+	for i := 0; i < len(q); i++ {
+		switch q[i] {
+		case ' ':
+			flush(i)
+		case '"':
+			if end := closingQuote(q, i+1); end >= 0 {
+				i = end
+			} else if i == start || q[i-1] == ':' {
+				i = len(q) // an unfinished phrase runs to the end
+			}
 		}
 	}
-	for _, r := range q {
-		switch {
-		case r == '"':
-			inQuote = !inQuote
-		case r == ' ' && !inQuote:
-			flush()
-		default:
-			cur.WriteRune(r)
+	flush(len(q))
+	return out
+}
+
+// closingQuote finds the quote ending a phrase whose text starts at from, or
+// -1. An escaped \" only counts if there is no other, as in "C:\dir\".
+func closingQuote(s string, from int) int {
+	escaped := -1
+	for i := from; i < len(s); i++ {
+		if s[i] != '"' {
+			continue
+		}
+		if i == from || s[i-1] != '\\' {
+			return i
+		}
+		if escaped < 0 {
+			escaped = i
 		}
 	}
-	flush()
-	return
+	return escaped
+}
+
+// langGroups are code block languages that lang: treats as the same.
+var langGroups = [][]string{
+	{"bash", "sh", "shell", "zsh", "fish", "ksh", "console", "shellsession", "shell-session", "sh-session", "terminal"},
+	{"powershell", "pwsh", "ps", "ps1", "psm1"},
+	{"bat", "batch", "cmd", "dos"},
+	{"python", "py", "py3", "python3", "ipython"},
+	{"javascript", "js"},
+	{"typescript", "ts"},
+	{"yaml", "yml"},
+	{"dockerfile", "docker"},
+	{"csharp", "cs", "c#"},
+	{"cpp", "c++"},
+	{"go", "golang"},
+	{"rust", "rs"},
+	{"kotlin", "kt"},
+	{"ruby", "rb"},
+	{"markdown", "md"},
+}
+
+func canonLang(l string) string {
+	for _, g := range langGroups {
+		if slices.Contains(g, l) {
+			return g[0]
+		}
+	}
+	return l
+}
+
+// codeSpans returns the byte ranges of a note's code blocks, limited to the
+// given languages if there are any.
+func codeSpans(content string, langs []string) [][2]int {
+	var out [][2]int
+	for _, b := range codeBlocks(content) {
+		if len(langs) == 0 || slices.Contains(langs, canonLang(b.lang)) {
+			out = append(out, [2]int{b.start, b.end})
+		}
+	}
+	return out
+}
+
+func matchIn(re *regexp.Regexp, s string, spans [][2]int) bool {
+	for _, sp := range spans {
+		if re.MatchString(s[sp[0]:sp[1]]) {
+			return true
+		}
+	}
+	return false
+}
+
+func findIn(re *regexp.Regexp, s string, spans [][2]int) [][]int {
+	var out [][]int
+	for _, sp := range spans {
+		for _, l := range re.FindAllStringIndex(s[sp[0]:sp[1]], -1) {
+			out = append(out, []int{l[0] + sp[0], l[1] + sp[0]})
+		}
+	}
+	return out
+}
+
+// wholeWord adds word boundaries to the pattern of a literal. An end that
+// isn't a word character, like the dashes of --force, has none to match.
+func wholeWord(pattern, literal string) string {
+	word := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	if word(literal[0]) {
+		pattern = `\b` + pattern
+	}
+	if word(literal[len(literal)-1]) {
+		pattern += `\b`
+	}
+	return pattern
+}
+
+// phrasePattern matches the query's terms next to each other and in order,
+// either as typed or without the quotes around phrases. Empty if there's
+// only one.
+func (p *parsed) phrasePattern(word bool) string {
+	if len(p.raw) < 2 {
+		return ""
+	}
+	join := func(terms []string) string {
+		quoted := make([]string, len(terms))
+		for i, t := range terms {
+			quoted[i] = regexp.QuoteMeta(t)
+		}
+		pat := strings.Join(quoted, `[ \t]+`)
+		if word {
+			pat = wholeWord(pat, terms[0]+terms[len(terms)-1])
+		}
+		return pat
+	}
+	pat := join(p.raw)
+	if len(p.terms) > 1 && !slices.Equal(p.raw, p.terms) {
+		pat += "|" + join(p.terms)
+	}
+	return pat
 }
 
 func (ix *Index) Search(q Query) Results {
 	var res Results
-	var terms, paths []string
+	var p parsed
 	if q.Regex {
-		// Allow path: filters before a regex, but keep the regex itself intact.
+		// Allow filters before a regex, but keep the regex itself intact.
 		rest := q.Text
-		for strings.HasPrefix(rest, "path:") {
-			sp := strings.IndexByte(rest, ' ')
-			if sp < 0 {
-				paths = append(paths, strings.ToLower(rest[5:]))
-				rest = ""
+		for {
+			tok, after, _ := strings.Cut(rest, " ")
+			if v, ok := strings.CutPrefix(rest, "code:"); ok {
+				p.code = true
+				rest = strings.TrimLeft(v, " ")
+			} else if _, ok := p.filter(tok); ok {
+				rest = strings.TrimLeft(after, " ")
+			} else {
 				break
 			}
-			paths = append(paths, strings.ToLower(rest[5:sp]))
-			rest = strings.TrimLeft(rest[sp:], " ")
 		}
 		if rest != "" {
-			terms = []string{rest}
+			p.terms = []string{rest}
 		}
 	} else {
-		terms, paths = parse(q.Text)
+		p = parse(q.Text)
 	}
-	if len(terms) == 0 && len(paths) == 0 {
+	terms, paths := p.terms, p.paths
+	if len(terms) == 0 && len(paths) == 0 && !p.code {
 		return res
 	}
+	p.code = p.code || q.Code
 
 	// One regexp per term, plus a combined one for highlighting. (?m) makes
 	// ^ and $ match at line boundaries, as people expect in a note search.
@@ -110,20 +291,28 @@ func (ix *Index) Search(q Query) Results {
 	termRes := make([]*regexp.Regexp, len(terms))
 	parts := make([]string, len(terms))
 	for i, t := range terms {
-		p := t
+		pat := t
 		if !q.Regex {
-			p = regexp.QuoteMeta(t)
+			pat = regexp.QuoteMeta(t)
+			if q.Word {
+				pat = wholeWord(pat, t)
+			}
+		} else if q.Word {
+			pat = `\b(?:` + pat + `)\b`
 		}
-		if q.Word {
-			p = `\b(?:` + p + `)\b`
-		}
-		re, err := regexp.Compile(flags + p)
+		re, err := regexp.Compile(flags + pat)
 		if err != nil {
 			res.Error = strings.TrimPrefix(err.Error(), "error parsing regexp: ")
 			return res
 		}
 		termRes[i] = re
-		parts[i] = "(?:" + p + ")"
+		parts[i] = "(?:" + pat + ")"
+	}
+	var phrase *regexp.Regexp
+	if pat := p.phrasePattern(q.Word); pat != "" {
+		phrase = regexp.MustCompile(flags + pat)
+		// First, so that it's highlighted (and counted) as one hit.
+		parts = append([]string{"(?:" + pat + ")"}, parts...)
 	}
 	var all *regexp.Regexp
 	if len(terms) > 0 {
@@ -136,9 +325,11 @@ func (ix *Index) Search(q Query) Results {
 
 	type cand struct {
 		Result
-		name bool    // every term matches the file path
-		locs [][]int // hit offsets in the content
-		e    *entry
+		name    bool    // every term matches the file path
+		phrase  bool    // the terms appear together, in order
+		locs    [][]int // hit offsets in the content
+		phrases [][]int // offsets of the whole phrase
+		e       *entry
 	}
 	var cands []cand
 
@@ -159,15 +350,30 @@ func (ix *Index) Search(q Query) Results {
 		}
 		c := cand{Result: Result{Path: path, Mtime: e.mtime}, e: e}
 		if len(terms) == 0 {
+			if p.code && len(codeSpans(e.content, p.langs)) == 0 {
+				continue
+			}
 			cands = append(cands, c)
 			continue
+		}
+		spans := [][2]int{{0, len(e.content)}}
+		if p.code {
+			// Skip parsing notes that can't match anyway.
+			if !q.Regex && slices.ContainsFunc(lowerTerms, func(t string) bool {
+				return !strings.Contains(e.lower, t) && !strings.Contains(lp, t)
+			}) {
+				continue
+			}
+			if spans = codeSpans(e.content, p.langs); len(spans) == 0 {
+				continue
+			}
 		}
 		stem := strings.TrimSuffix(path, filepath.Ext(path))
 		// Every term must appear in the content or the path.
 		c.name = true
 		for i, t := range terms {
 			var inBody, inName bool
-			if !q.Regex && !q.Word {
+			if !q.Regex && !q.Word && !p.code {
 				// Plain substring: no regexp needed.
 				if q.Case {
 					inBody, inName = strings.Contains(e.content, t), strings.Contains(stem, t)
@@ -178,7 +384,7 @@ func (ix *Index) Search(q Query) Results {
 				if !q.Regex && !q.Case && !strings.Contains(e.lower, lowerTerms[i]) {
 					inBody = false // cheap reject before the regexp
 				} else {
-					inBody = termRes[i].MatchString(e.content)
+					inBody = matchIn(termRes[i], e.content, spans)
 				}
 				inName = termRes[i].MatchString(stem)
 			}
@@ -193,17 +399,30 @@ func (ix *Index) Search(q Query) Results {
 		if !ok {
 			continue
 		}
-		c.locs = all.FindAllStringIndex(e.content, -1)
+		c.locs = findIn(all, e.content, spans)
+		if p.code && len(c.locs) == 0 {
+			continue // only the name matched
+		}
+		if phrase != nil {
+			c.phrases = findIn(phrase, e.content, spans)
+			c.phrase = len(c.phrases) > 0 || phrase.MatchString(stem)
+		}
 		c.Count = len(c.locs)
 		res.Total += c.Count
 		cands = append(cands, c)
 	}
 
-	// Name matches first, then most hits, then most recently modified.
+	// Exact phrases first, then name matches, then most hits, then most recently modified.
 	sort.Slice(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
+		if a.phrase != b.phrase {
+			return a.phrase
+		}
 		if a.name != b.name {
 			return a.name
+		}
+		if len(a.phrases) != len(b.phrases) {
+			return len(a.phrases) > len(b.phrases)
 		}
 		if a.Count != b.Count {
 			return a.Count > b.Count
@@ -224,12 +443,37 @@ func (ix *Index) Search(q Query) Results {
 	res.Files = make([]Result, len(cands))
 	for i, c := range cands {
 		if budget > 0 && len(c.locs) > 0 {
-			c.Matches = lineSnippets(c.e.content, c.locs, min(maxLinesPerFile, budget))
+			// Lines with the whole phrase come first.
+			limit := min(maxLinesPerFile, budget)
+			exact, rest := splitByLine(c.e.content, c.locs, c.phrases)
+			c.Matches = lineSnippets(c.e.content, exact, limit)
+			c.Matches = append(c.Matches, lineSnippets(c.e.content, rest, limit-len(c.Matches))...)
 			budget -= len(c.Matches)
 		}
 		res.Files[i] = c.Result
 	}
 	return res
+}
+
+// splitByLine separates the hits on lines where a phrase starts from the
+// others. Both lists are in order.
+func splitByLine(content string, locs, phrases [][]int) (on, off [][]int) {
+	if len(phrases) == 0 {
+		return nil, locs
+	}
+	lineStart := func(at int) int { return strings.LastIndexByte(content[:at], '\n') + 1 }
+	lines := map[int]bool{}
+	for _, l := range phrases {
+		lines[lineStart(l[0])] = true
+	}
+	for _, l := range locs {
+		if lines[lineStart(l[0])] {
+			on = append(on, l)
+		} else {
+			off = append(off, l)
+		}
+	}
+	return
 }
 
 // lineSnippets groups hit offsets by line and returns up to limit lines.

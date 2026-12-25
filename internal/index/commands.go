@@ -101,16 +101,26 @@ var (
 	heredocRe = regexp.MustCompile(`(?:^|[^<])<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_]\w*))`)
 )
 
-// ParseCommands extracts the commands in a note's fenced code blocks.
-func ParseCommands(s string) []Command {
+// codeBlock is a fenced code block.
+type codeBlock struct {
+	lang       string   // lowercased first word of the info string
+	body       []string // lines, without any blockquote or list indentation
+	line       int      // 1-based line the body starts on
+	start, end int      // byte offsets of the body in the note
+}
+
+// codeBlocks finds the non-empty fenced code blocks in a note.
+func codeBlocks(s string) []codeBlock {
 	if !strings.Contains(s, "```") && !strings.Contains(s, "~~~") {
 		return nil
 	}
 	lines := strings.Split(s, "\n")
+	offs := make([]int, len(lines)+1) // where each line starts
 	for i, l := range lines {
+		offs[i+1] = offs[i] + len(l) + 1
 		lines[i] = strings.TrimSuffix(l, "\r")
 	}
-	var out []Command
+	var out []codeBlock
 	for i := 0; i < len(lines); i++ {
 		if !strings.Contains(lines[i], "```") && !strings.Contains(lines[i], "~~~") {
 			continue // cheap reject before the regexp
@@ -134,13 +144,28 @@ func ParseCommands(s string) []Command {
 			}
 			body = append(body, dedent(l, indent))
 		}
+		if len(body) == 0 {
+			continue
+		}
 		lang := ""
 		if f := strings.FieldsFunc(m[4], func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("{},", r) }); len(f) > 0 {
 			lang = strings.ToLower(strings.TrimPrefix(f[0], "."))
 		}
-		if shellLangs[lang] {
-			out = append(out, shellCommands(body, first+1, lang)...)
-		} else if c, ok := wholeBlock(body, first+1); ok {
+		out = append(out, codeBlock{
+			lang: lang, body: body, line: first + 1,
+			start: offs[first], end: offs[first+len(body)] - 1,
+		})
+	}
+	return out
+}
+
+// ParseCommands extracts the commands in a note's fenced code blocks.
+func ParseCommands(s string) []Command {
+	var out []Command
+	for _, b := range codeBlocks(s) {
+		if shellLangs[b.lang] {
+			out = append(out, shellCommands(b.body, b.line, b.lang)...)
+		} else if c, ok := wholeBlock(b.body, b.line); ok {
 			out = append(out, c)
 		}
 	}
