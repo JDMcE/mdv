@@ -38,14 +38,18 @@
 
         <section class="view" id="search-view" hidden>
           <div class="search-box">
-            <input id="search-input" type="search" placeholder="Search notes…  (path:folder to filter)" spellcheck="false" autocomplete="off" />
+            <input id="search-input" type="search" placeholder="Search notes…" title="Filters: path:folder, code:, lang:bash" spellcheck="false" autocomplete="off" />
             <div class="search-opts">
               <button class="opt" data-opt="case" title="Match case">Aa</button>
               <button class="opt" data-opt="word" title="Whole word"><u>ab</u></button>
               <button class="opt" data-opt="regex" title="Regular expression">.*</button>
+              <button class="opt" data-opt="code" title="Only in code blocks (or type code: or lang:bash)">&lt;&gt;</button>
             </div>
           </div>
-          <div id="search-summary"></div>
+          <div class="search-tools">
+            <div id="search-summary"></div>
+            <button id="search-dupes" aria-pressed="false" title="List commands in code blocks that appear in more than one note">Duplicate commands</button>
+          </div>
           <div id="search-results" tabindex="-1"></div>
         </section>
 

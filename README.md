@@ -47,6 +47,8 @@ including your phone.
 **Finding things**
 - File tree with keyboard navigation, filtering, sorting and drag & drop
 - Quick switcher (`Ctrl+P`) and full-text search across the vault (`Ctrl+Shift+F`), with recent searches
+- Search only code blocks with the `<>` button or `code:`, one language with `lang:bash`, or a folder with `path:name`; exact phrases rank first
+- Duplicate commands: the search panel can list commands in code blocks that appear in more than one note
 - Bookmarks for notes and folders, stored in the vault so they sync
 - File map: a heading outline and scroll map beside the editor
 

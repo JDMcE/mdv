@@ -54,6 +54,7 @@ func New(v *vault.Vault, ix *index.Index, git *gitops.Git, cfg Config) *Server {
 	m.HandleFunc("GET /api/raw", s.raw)
 	m.HandleFunc("POST /api/upload", s.upload)
 	m.HandleFunc("GET /api/search", s.search)
+	m.HandleFunc("GET /api/duplicates", s.duplicates)
 	m.HandleFunc("GET /api/links", s.links)
 	m.HandleFunc("GET /api/orphans", s.orphans)
 	m.HandleFunc("POST /api/orphans/delete", s.deleteOrphans)
@@ -317,7 +318,12 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		Case:  q.Get("case") == "1",
 		Regex: q.Get("regex") == "1",
 		Word:  q.Get("word") == "1",
+		Code:  q.Get("code") == "1",
 	}))
+}
+
+func (s *Server) duplicates(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.ix.DuplicateCommands())
 }
 
 func (s *Server) links(w http.ResponseWriter, r *http.Request) {

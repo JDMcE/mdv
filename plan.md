@@ -47,7 +47,8 @@ Browser (SPA) ──HTTP/WS──► Go server ──► /vault (mounted volume)
 | DELETE | `/api/file?path=` | Delete file |
 | POST | `/api/move` | Rename / move |
 | POST | `/api/folder` | Create folder |
-| GET | `/api/search?q=&case=&word=&regex=` | Vault-wide search (terms ANDed, `"phrases"`, `path:` filter) |
+| GET | `/api/search?q=&case=&word=&regex=&code=` | Vault-wide search (terms ANDed, `"phrases"`, `path:` / `lang:` / `code:` filters; exact phrase ranks first) |
+| GET | `/api/duplicates` | Commands in code blocks that appear in more than one note |
 | GET | `/api/links?path=` | Backlinks, outgoing and unresolved links of a note |
 | GET | `/api/raw?path=` | Any vault file (images, PDFs), sandboxed |
 | POST | `/api/upload?note=&name=` | Store a pasted/dropped file in the attachment folder |

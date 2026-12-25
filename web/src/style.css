@@ -233,7 +233,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---------- Search panel ---------- */
 
 .search-box { position: relative; }
-.search-box input { padding-right: 84px; }
+.search-box input { padding-right: 110px; }
 .search-opts {
   position: absolute;
   right: 12px;
@@ -252,7 +252,20 @@ body.resizing { cursor: col-resize; user-select: none; }
 .search-opts .opt:hover { color: var(--text); background: var(--bg-hover); }
 .search-opts .opt.on { color: var(--accent); background: var(--accent-soft); }
 
-#search-summary { padding: 0 14px 6px; font-size: 12px; color: var(--text-faint); }
+.search-tools { display: flex; align-items: flex-start; gap: 8px; padding: 0 8px 6px 14px; }
+#search-dupes {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+#search-dupes:hover { color: var(--text); background: var(--bg-hover); }
+#search-dupes[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+#search-view.dupes .search-opts { display: none; }
+#search-view.dupes .search-box input { padding-right: 8px; }
+#search-summary { padding: 1px 0; min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--text-faint); }
 #search-summary.error { color: var(--danger); }
 
 #search-results {
@@ -304,6 +317,19 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .sr-text mark { background: #e3b34140; color: var(--text); border-radius: 2px; }
 .sr-more { padding: 2px 8px 6px 22px; font-size: 12px; color: var(--text-faint); cursor: default; }
+.dup-head { height: auto; min-height: 26px; align-items: flex-start; padding: 4px 8px 4px 0; }
+.dup-head .caret { margin-top: 2px; }
+.dup-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 var(--font-mono);
+}
 .sr-file.collapsed .sr-line, .sr-file.collapsed .sr-more { display: none; }
 #search-results .selected { background: var(--bg-hover); }
 #search-results:focus .selected { box-shadow: inset 0 0 0 1px var(--accent); }
