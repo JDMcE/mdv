@@ -33,6 +33,12 @@ export interface SearchOptions {
   regex?: boolean;
 }
 
+export interface Duplicate {
+  text: string;
+  notes: number;
+  uses: { path: string; line: number }[];
+}
+
 export interface VaultEvent {
   type: "change" | "remove" | "tree";
   path?: string;
@@ -85,6 +91,10 @@ export const api = {
     if (opts.word) p.set("word", "1");
     if (opts.regex) p.set("regex", "1");
     return (await check(await fetch("/api/search?" + p, { signal }))).json();
+  },
+  /** Commands in code blocks that appear in more than one note. */
+  async duplicates(signal?: AbortSignal): Promise<Duplicate[]> {
+    return (await check(await fetch("/api/duplicates", { signal }))).json();
   },
   /** Rename/move; returns how many notes had links rewritten. */
   async move(from: string, to: string): Promise<number> {
