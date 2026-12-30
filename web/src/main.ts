@@ -114,7 +114,15 @@ try {
 } catch {}
 
 const settingsBtn = document.getElementById("open-settings")!;
-settingsBtn.onclick = () => openSettings({ auth: authEnabled });
+const showSettings = () =>
+  openSettings({
+    auth: authEnabled,
+    showDuplicates: () => {
+      showView("search");
+      search.showDupes();
+    },
+  });
+settingsBtn.onclick = showSettings;
 // A different cat each time the page loads.
 {
   const cat = CATS[Math.floor(Math.random() * CATS.length)];
@@ -154,7 +162,7 @@ document.addEventListener(
       showView("files");
       tree.focusFilter();
     } else if (mod && !e.shiftKey && !e.altKey && k === "e") tabs.toggleRead();
-    else if (mod && e.key === ",") openSettings({ auth: authEnabled });
+    else if (mod && e.key === ",") showSettings();
     else if (e.altKey && !mod && k === "n") tree.newNote();
     else if (e.altKey && !mod && k === "w") tabs.close();
     else if (e.altKey && !mod && /^[1-9]$/.test(e.key)) tabs.activate(Number(e.key) - 1);

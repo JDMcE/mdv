@@ -169,3 +169,124 @@ func TestSearchBudget(t *testing.T) {
 		t.Errorf("lines=%d total=%d", lines, r.Total)
 	}
 }
+
+func order(r Results) []string {
+	var out []string
+	for _, f := range r.Files {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+func TestParseQuery(t *testing.T) {
+	cases := []struct {
+		q    string
+		want []string
+	}{
+		{`a "b c" d`, []string{"a", "b c", "d"}},
+		{`"still typ`, []string{"still typ"}},
+		{`--format="a b" x`, []string{`--format="a b"`, "x"}},
+		{`curl -d "{\"a\": 1}" u`, []string{"curl", "-d", `{\"a\": 1}`, "u"}},
+		{`"C:\my dir\" x`, []string{`C:\my dir\`, "x"}},
+		{`19" rack`, []string{`19"`, "rack"}},
+		{`grep "" f`, []string{"grep", "f"}},
+		{`"path:x" "code:y"`, []string{"path:x", "code:y"}},
+		{`code:A="b c" code:"d e"`, []string{`A="b c"`, "d e"}},
+		{`code:git path:"a b" lang:sh push`, []string{"git", "push"}},
+	}
+	for _, c := range cases {
+		if got := parse(c.q).terms; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.q, got, c.want)
+		}
+	}
+	p := parse(`code:git path:"A b" lang:sh`)
+	if !p.code || !reflect.DeepEqual(p.paths, []string{"a b"}) || !reflect.DeepEqual(p.langs, []string{"bash"}) {
+		t.Errorf("filters = %+v", p)
+	}
+}
+
+func TestSearchWholeWordFlags(t *testing.T) {
+	ix := testIndex(t, map[string]string{
+		"a.md": "git push --force", "b.md": "use --forceful", "c.md": "$HOME/bin", "d.md": "un café noir",
+	})
+	for q, want := range map[string][]string{
+		"--force": {"a.md"}, "$HOME": {"c.md"}, "push --force": {"a.md"}, "café": {"d.md"}, "orce": nil,
+	} {
+		if got := paths(ix.Search(Query{Text: q, Word: true})); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", q, got, want)
+		}
+	}
+}
+
+func TestSearchPhraseFirst(t *testing.T) {
+	ix := testIndex(t, map[string]string{
+		"scattered.md": "push git\npush\ngit git git push push",
+		"git/push.md":  "names only",
+		"exact.md":     "git\npush\nthen Git  push origin",
+	})
+	r := ix.Search(Query{Text: "git push"})
+	// "git git git push push" contains the phrase too, once.
+	if got := order(r); got[2] != "git/push.md" {
+		t.Errorf("order = %v", got)
+	}
+	for _, f := range r.Files {
+		if f.Path != "exact.md" {
+			continue
+		}
+		// The phrase's line leads and is one highlight.
+		if m := f.Matches[0]; f.Count != 3 || m.Line != 3 || !reflect.DeepEqual(m.Ranges, [][2]int{{5, 14}}) {
+			t.Errorf("exact.md = %+v", f)
+		}
+		if len(f.Matches) != 3 || f.Matches[1].Line != 1 || f.Matches[2].Line != 2 {
+			t.Errorf("other lines = %+v", f.Matches)
+		}
+	}
+
+	ix = testIndex(t, map[string]string{
+		"many.md":     "foo bar foo bar foo bar\ngrep grep",
+		"unquoted.md": "grep foo bar",
+		"quoted.md":   `grep "foo bar" x`,
+	})
+	if got := order(ix.Search(Query{Text: `grep "foo bar" x`})); !reflect.DeepEqual(got, []string{"quoted.md"}) {
+		t.Errorf("pasted command: %v", got)
+	}
+	if got := order(ix.Search(Query{Text: `grep "foo bar"`})); len(got) != 3 || got[2] != "many.md" {
+		t.Errorf("quoted phrase: %v", got)
+	}
+}
+
+func TestSearchCode(t *testing.T) {
+	ix := testIndex(t, map[string]string{
+		"prose.md":  "docker prune\n```sh\nls\n```",
+		"docker.md": "x\r\n```bash\r\nsystem prune\r\n```\r\nprune",
+		"py.md":     "```py\nprune = 1\n```\n",
+		"none.md":   "docker prune",
+	})
+	cases := []struct {
+		name string
+		q    Query
+		want []string
+	}{
+		{"toggle", Query{Text: "prune", Code: true}, []string{"docker.md", "py.md"}},
+		{"code:", Query{Text: "code: prune"}, []string{"docker.md", "py.md"}},
+		{"code:term", Query{Text: "code:prune"}, []string{"docker.md", "py.md"}},
+		{"lang alias", Query{Text: "lang:sh prune"}, []string{"docker.md"}},
+		{"lang only", Query{Text: "lang:python"}, []string{"py.md"}},
+		{"code only", Query{Text: "code:"}, []string{"docker.md", "prose.md", "py.md"}},
+		{"path terms still count", Query{Text: "docker prune", Code: true}, []string{"docker.md"}},
+		{"name alone isn't enough", Query{Text: "docker", Code: true}, nil},
+		{"word", Query{Text: "prune", Code: true, Word: true}, []string{"docker.md", "py.md"}},
+		{"regex", Query{Text: "lang:bash code:^sys.*e$|zzz", Regex: true}, nil},
+		{"regex anchors", Query{Text: "lang:py ^prune", Regex: true}, []string{"py.md"}},
+		{"toggle with empty query", Query{Text: " ", Code: true}, nil},
+	}
+	for _, c := range cases {
+		if got := paths(ix.Search(c.q)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+	f := ix.Search(Query{Text: "code:prune path:docker"}).Files[0]
+	if f.Count != 1 || f.Matches[0].Line != 3 || f.Matches[0].Text != "system prune" {
+		t.Errorf("match = %+v", f)
+	}
+}

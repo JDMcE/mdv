@@ -191,3 +191,19 @@ func TestDeleteOrphans(t *testing.T) {
 	read(t, dir, "attachments/keep.png")
 	read(t, dir, "a.md")
 }
+
+func TestDuplicates(t *testing.T) {
+	srv, _ := setup(t, map[string]string{
+		"a.md": "```sh\ngit log\n```",
+		"b.md": "```sh\n$ git  log\n```",
+	})
+	res, err := http.Get(srv.URL + "/api/duplicates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	want := `[{"text":"git log","notes":2,"uses":[{"path":"a.md","line":2},{"path":"b.md","line":2}]}]`
+	if got := strings.TrimSpace(string(b)); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

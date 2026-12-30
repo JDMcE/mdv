@@ -31,6 +31,13 @@ export interface SearchOptions {
   case?: boolean;
   word?: boolean;
   regex?: boolean;
+  code?: boolean; // only inside code blocks
+}
+
+export interface Duplicate {
+  text: string;
+  notes: number;
+  uses: { path: string; line: number }[];
 }
 
 export interface VaultEvent {
@@ -84,7 +91,12 @@ export const api = {
     if (opts.case) p.set("case", "1");
     if (opts.word) p.set("word", "1");
     if (opts.regex) p.set("regex", "1");
+    if (opts.code) p.set("code", "1");
     return (await check(await fetch("/api/search?" + p, { signal }))).json();
+  },
+  /** Commands in code blocks that appear in more than one note. */
+  async duplicates(signal?: AbortSignal): Promise<Duplicate[]> {
+    return (await check(await fetch("/api/duplicates", { signal }))).json();
   },
   /** Rename/move; returns how many notes had links rewritten. */
   async move(from: string, to: string): Promise<number> {
