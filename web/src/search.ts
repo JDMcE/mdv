@@ -56,7 +56,7 @@ export class Search {
       };
     });
     this.dupesBtn.onclick = () => {
-      this.setDupes(!this.dupes);
+      this.setDupes(false);
       this.run(true);
       this.input.focus();
     };
@@ -79,10 +79,17 @@ export class Search {
     else if (!this.input.value && !this.dupes) this.renderHistory();
   }
 
+  /** List duplicate commands in the panel (opened from the settings dialog). */
+  showDupes() {
+    this.setDupes(true);
+    this.run(true);
+    this.input.focus();
+  }
+
   private setDupes(on: boolean) {
     if (on === this.dupes) return;
     this.dupes = on;
-    this.dupesBtn.ariaPressed = String(on);
+    this.dupesBtn.hidden = !on;
     document.getElementById("search-view")!.classList.toggle("dupes", on);
     this.input.placeholder = on ? "Filter by command or note…" : this.placeholder;
     this.input.value = ""; // a search makes a poor filter, and vice versa

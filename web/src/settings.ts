@@ -135,7 +135,7 @@ export function apply() {
 apply();
 
 /** The settings dialog. */
-export function openSettings(extra: { auth: boolean }) {
+export function openSettings(extra: { auth: boolean; showDuplicates: () => void }) {
   document.querySelector(".settings")?.parentElement?.remove();
   const overlay = document.createElement("div");
   overlay.className = "overlay";
@@ -223,6 +223,15 @@ export function openSettings(extra: { auth: boolean }) {
     openOrphans();
   };
   row("Unused attachments", clean, "Find and delete files no note links to");
+  const dupes = document.createElement("button");
+  dupes.className = "btn";
+  dupes.type = "button";
+  dupes.textContent = "Show…";
+  dupes.onclick = () => {
+    overlay.remove();
+    extra.showDuplicates();
+  };
+  row("Duplicate commands", dupes, "List commands in code blocks that appear in more than one note");
   row("Line numbers", toggle("lineNumbers"));
   row("Spellcheck", toggle("spellcheck"));
   const note = document.createElement("p");
